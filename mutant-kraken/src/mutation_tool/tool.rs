@@ -1,6 +1,6 @@
 use std::time::Instant;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     ffi::OsStr,
     fs,
     io::BufRead,
@@ -183,7 +183,7 @@ impl MutationTool {
             Path::new(self.output_directory.as_str())
                 .join("mutations")
                 .join("mutations.json"),
-            serde_json::to_string_pretty(file_mutations)
+            serde_json::to_string_pretty(&file_mutations.iter().collect::<BTreeMap<_, _>>())
                 .map_err(|_| error::MutantKrakenError::ConversionError)?,
         )
         .map_err(|e| error::MutantKrakenError::Error(e.to_string()))?;
@@ -572,10 +572,24 @@ impl MutationTool {
                 "No mutations were found in the project".into(),
             ));
         }
-        Arc::try_unwrap(file_mutations)
+        let mut file_mutations = Arc::try_unwrap(file_mutations)
             .map_err(|_| MutantKrakenError::Error("Failed to unwrap file_mutations".to_string()))?
             .into_inner()
-            .map_err(|_| MutantKrakenError::Error("Failed to unwrap file_mutations".to_string()))
+            .map_err(|_| MutantKrakenError::Error("Failed to unwrap file_mutations".to_string()))?;
+        // Some operators iterate hash sets, so the order in which they find mutations differs
+        // between runs. Sorting by position, operator and replacement gives every run the same
+        // order, and with it the same mutations.json.
+        for fm in file_mutations.values_mut() {
+            fm.mutations.sort_by(|a, b| {
+                (a.start_byte, a.end_byte, &a.mutation_type, &a.new_op).cmp(&(
+                    b.start_byte,
+                    b.end_byte,
+                    &b.mutation_type,
+                    &b.new_op,
+                ))
+            });
+        }
+        Ok(file_mutations)
     }
 
     /// Gets all files from the given directory and adds them to the given vector.
@@ -855,6 +869,35 @@ mod tests {
     // fn test_tool_exists_if_no_mutations_are_made() {
     //     todo!()
     // }
+
+    #[test]
+    fn test_gathered_mutations_are_sorted_and_the_same_in_every_run() {
+        let (mutation_test_id, output_directory) =
+            create_temp_directory(KOTLIN_RELATIONAL_TEST_CODE);
+        let mut mutator = create_mutator_with_specific_operators(
+            mutation_test_id,
+            output_directory,
+            vec![
+                MutationOperators::RelationalReplacementOperator,
+                MutationOperators::LiteralOffByOneOperator,
+            ],
+        );
+        let mut gather = || -> Vec<(usize, String)> {
+            let fm = mutator
+                .gather_mutations_per_file(&mut mutator.get_files_from_project().unwrap())
+                .unwrap();
+            fm.into_values()
+                .flat_map(|fm| fm.mutations)
+                .map(|m| (m.start_byte, m.new_op))
+                .collect()
+        };
+        let first = gather();
+        for _ in 0..5 {
+            assert_eq!(first, gather());
+        }
+        assert!(first.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+        remove_directory(mutation_test_id);
+    }
 
     #[test]
     fn test_mutate_arithmetic_mutated_files_exist() {
