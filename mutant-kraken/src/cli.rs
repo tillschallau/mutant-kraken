@@ -96,7 +96,12 @@ pub fn run_cli() {
 
     match args.command {
         Commands::Mutate(mutate_config) => {
-            let config = MutantKrakenConfig::load_config(mutate_config.path.clone());
+            let config = match MutantKrakenConfig::load_config(mutate_config.path.clone()) {
+                Ok(config) => config,
+                Err(e) => Cli::command()
+                    .error(clap::error::ErrorKind::Io, e.to_string())
+                    .exit(),
+            };
             // The operators read these settings while gathering mutations; this is the first and
             // only time they are set in this process.
             let _ = set_literal_mutation_settings(LiteralMutationSettings {
