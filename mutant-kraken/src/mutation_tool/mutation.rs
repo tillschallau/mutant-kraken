@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::{fmt::Display, path::Path};
 
 use cli_table::Table;
 use uuid::Uuid;
@@ -39,8 +39,10 @@ impl Default for MutationResult {
 pub struct Mutation {
     /// The unique identifier for the mutation.
     #[table(title = "Id")]
-    #[serde(skip)]
     pub id: Uuid,
+    /// The name of the mutant file, `<id>_<name of the mutated file>`.
+    #[table(skip)]
+    pub mutant_file_name: String,
     /// The starting byte of the old operator.
     #[table(skip)]
     #[serde(skip)]
@@ -79,6 +81,11 @@ impl Mutation {
         mutation_type: MutationOperators,
         file_name: String,
     ) -> Self {
+        let id = Uuid::new_v4();
+        let base_name = Path::new(&file_name)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
         Self {
             start_byte,
             end_byte,
@@ -86,7 +93,8 @@ impl Mutation {
             new_op,
             old_op,
             mutation_type,
-            id: Uuid::new_v4(),
+            id,
+            mutant_file_name: format!("{}_{}", id, base_name),
             result: MutationResult::default(),
             file_name,
         }

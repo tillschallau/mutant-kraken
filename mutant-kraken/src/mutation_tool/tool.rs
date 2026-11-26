@@ -121,32 +121,6 @@ impl MutationTool {
         })
     }
 
-    /// Creates a mutated file name by appending the mutation ID to the original file name.
-    ///
-    /// # Arguments
-    ///
-    /// * `file_name` - A string slice that holds the name of the original file.
-    /// * `mutation` - A reference to a `Mutation` struct that holds the mutation ID.
-    ///
-    /// # Returns
-    ///
-    /// A `Result` that contains a string with the mutated file name if successful, or a `MutantKrakenError` if an error occurs.
-    fn create_mutated_file_name(&self, file_name: &str, mutation: &Mutation) -> Result<String> {
-        Ok(format!(
-            "{}_{}",
-            mutation.id,
-            Path::new(&file_name)
-                .file_name()
-                .ok_or(MutantKrakenError::Error(
-                    "Error Creating Mutated File Name".into()
-                ))?
-                .to_str()
-                .ok_or(MutantKrakenError::Error(
-                    "Eror Creating Mutated File Name".into()
-                ))?
-        ))
-    }
-
     /// Mutates the project by gathering files, gathering mutations per file, generating mutations per file,
     /// building and testing, reporting results, saving results in csv, and generating an HTML report.
     pub fn mutate(&mut self) -> Result<()> {
@@ -472,10 +446,7 @@ impl MutationTool {
                             .join("\n");
 
                         // Create a file name for the mutated file
-                        let mutated_file_name = self.mutation_dir.join(
-                            self.create_mutated_file_name(file_name, m)
-                                .expect("Failed to create mutated file name"),
-                        );
+                        let mutated_file_name = self.mutation_dir.join(&m.mutant_file_name);
                         // Write the mutated file to the output directory
                         fs::write(mutated_file_name, file).expect("Failed to write mutated file");
                     });
@@ -896,6 +867,40 @@ mod tests {
             assert_eq!(first, gather());
         }
         assert!(first.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+        remove_directory(mutation_test_id);
+    }
+
+    #[test]
+    fn test_mutations_json_names_the_id_and_file_of_every_mutant() {
+        let (mutation_test_id, output_directory) = create_temp_directory(KOTLIN_TEST_CODE);
+        let mut mutator = create_mutator_with_specific_operators(
+            mutation_test_id,
+            output_directory.clone(),
+            vec![MutationOperators::ArithmeticReplacementOperator],
+        );
+        let fm = mutator
+            .gather_mutations_per_file(&mut mutator.get_files_from_project().unwrap())
+            .unwrap();
+        mutator.store_mutations(&fm).unwrap();
+        mutator.generate_mutations_per_file(&fm).unwrap();
+
+        let mutation_dir = Path::new(&output_directory).join("mutations");
+        let json: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(mutation_dir.join("mutations.json")).unwrap())
+                .unwrap();
+        let entries: Vec<serde_json::Value> = json
+            .as_object()
+            .unwrap()
+            .values()
+            .flat_map(|file| file["mutations"].as_array().unwrap().clone())
+            .collect();
+        assert_eq!(entries.len(), 20);
+        for entry in entries {
+            let id = entry["id"].as_str().unwrap();
+            let mutant_file_name = entry["mutant_file_name"].as_str().unwrap();
+            assert!(mutant_file_name.starts_with(id));
+            assert!(mutation_dir.join(mutant_file_name).exists());
+        }
         remove_directory(mutation_test_id);
     }
 
