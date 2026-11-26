@@ -2,7 +2,10 @@ use std::{fs, io::BufReader, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::mutation_tool::MutationOperators;
+use crate::mutation_tool::{
+    numeric_literal::{default_scale_percents, LiteralOffByOneMode},
+    MutationOperators,
+};
 
 #[derive(Debug, Serialize, Deserialize, Default, PartialEq, Eq, Clone)]
 pub struct MutantKrakenConfig {
@@ -21,6 +24,15 @@ pub struct GeneralConfig {
 
     #[serde(default)]
     pub operators: Vec<MutationOperators>,
+
+    /// Percentages p of `LiteralScaleOperator`: every numeric literal is multiplied by
+    /// (1 - p/100) and by (1 + p/100)
+    #[serde(default = "default_scale_percents")]
+    pub literal_scale_percents: Vec<u32>,
+
+    /// How `LiteralOffByOneOperator` changes floating-point literals
+    #[serde(default)]
+    pub literal_off_by_one_mode: LiteralOffByOneMode,
 }
 
 impl Default for GeneralConfig {
@@ -46,6 +58,8 @@ impl Default for GeneralConfig {
                 FunctionalBinaryReplacementOperator,
                 FunctionalReplacementOperator,
             ],
+            literal_scale_percents: default_scale_percents(),
+            literal_off_by_one_mode: LiteralOffByOneMode::default(),
         }
     }
 }
@@ -239,6 +253,7 @@ mod tests {
                     MutationOperators::UnaryRemovalOperator,
                     MutationOperators::AssignmentReplacementOperator,
                 ],
+                ..Default::default()
             },
             ignore: IgnoreConfig {
                 ignore_files: vec!["file1".into(), "file2".into()],
@@ -315,6 +330,34 @@ mod tests {
                 FunctionalReplacementOperator,
             ]
         );
+    }
+
+    #[test]
+    fn test_literal_settings_default_when_absent_and_parse_when_given() {
+        let without: GeneralConfig = serde_json::from_str(r#"{ "operators": [] }"#).unwrap();
+        assert_eq!(without.literal_scale_percents, vec![10]);
+        assert_eq!(
+            without.literal_off_by_one_mode,
+            LiteralOffByOneMode::LastDigit
+        );
+
+        let with: GeneralConfig = serde_json::from_str(
+            r#"{
+                "operators": ["LiteralOffByOneOperator", "LiteralScaleOperator"],
+                "literal_scale_percents": [5, 20],
+                "literal_off_by_one_mode": "Unit"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            with.operators,
+            vec![
+                MutationOperators::LiteralOffByOneOperator,
+                MutationOperators::LiteralScaleOperator
+            ]
+        );
+        assert_eq!(with.literal_scale_percents, vec![5, 20]);
+        assert_eq!(with.literal_off_by_one_mode, LiteralOffByOneMode::Unit);
     }
 
     #[test]

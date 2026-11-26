@@ -47,6 +47,8 @@ A kotlin mutation testing tool built in Rust.
     - [Remove Label Operator](#remove-label-operator)
     - [Functional Binary Replacement Operator](#functional-binary-replacement-operator)
     - [Functional Replacement Operator](#functional-replacement-operator)
+    - [Literal Off By One Operator](#literal-off-by-one-operator)
+    - [Literal Scale Operator](#literal-scale-operator)
   - [Configuration](#configuration)
     - [General Configuration](#general-configuration)
       - [timeout](#timeout)
@@ -215,6 +217,16 @@ Changes first() to last() and vice versa or find() to findLast() and vice versa
 
 Changes Any() to All() or None() and vice versa or ForEach() to Map() or Filter() and vice versa
 
+### Literal Off By One Operator
+
+Changes every numeric literal by one and creates two mutants per literal: an integer `n` becomes `n - 1` and `n + 1`, and a floating-point literal changes in its last written digit (`27.77` becomes `27.76` and `27.78`). With `literal_off_by_one_mode` set to `Unit`, floating-point literals change by one instead (`26.77` and `28.77`). Hexadecimal and binary literals are not mutated.
+
+### Literal Scale Operator
+
+Multiplies every non-zero numeric literal by `(1 - p/100)` and by `(1 + p/100)` for every percentage `p` in `literal_scale_percents` (default `[10]`): `27.77` becomes `24.993` and `30.547`. Integer results are rounded; if rounding gives back the original value, the result is one below or above it instead.
+
+Both literal operators mutate the literal itself wherever it occurs, keep the `L`, `f` and `F` suffixes and wrap negative results in parentheses. An `Int` literal stays within the `Int` range.
+
 ## Configuration
 
 Mutant-Kraken allows you to configure different aspects of the tool.
@@ -250,8 +262,18 @@ Operators expects a list of the following string:
 - RemoveLabelOperator
 - FunctionalBinaryReplacementOperator
 - FunctionalReplacementOperator
+- LiteralOffByOneOperator
+- LiteralScaleOperator
 
-By default all operators are enabled
+By default all operators except `LiteralOffByOneOperator` and `LiteralScaleOperator` are enabled
+
+#### literal_scale_percents
+
+The percentages of `LiteralScaleOperator`, as a list of whole numbers. By default `[10]`
+
+#### literal_off_by_one_mode
+
+How `LiteralOffByOneOperator` changes floating-point literals: `LastDigit` (default) or `Unit`
 
 ### Ignore Configuration
 

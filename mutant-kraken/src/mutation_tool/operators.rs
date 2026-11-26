@@ -4,7 +4,13 @@ use tree_sitter::Node;
 use crate::{
     error::{MutantKrakenError, Result},
     kotlin_types::{KotlinExceptions, KotlinTypes},
-    mutation_tool::Mutation,
+    mutation_tool::{
+        numeric_literal::{
+            literal_mutation_settings, off_by_one_replacements, scale_replacements,
+            NumericLiteralKind,
+        },
+        Mutation,
+    },
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -45,6 +51,12 @@ pub enum MutationOperators {
     FunctionalBinaryReplacementOperator,
     /// Changes Any() to All() or None() and vice versa or ForEach() to Map() or Filter() and vice versa
     FunctionalReplacementOperator,
+    /// Changes a numeric literal by one: an integer to n - 1 and n + 1, a floating-point literal in
+    /// its last written digit (or by one, see `literal_off_by_one_mode` in the config)
+    LiteralOffByOneOperator,
+    /// Multiplies a numeric literal by (1 - p/100) and (1 + p/100) for every percentage p in
+    /// `literal_scale_percents` in the config
+    LiteralScaleOperator,
 }
 
 impl Display for MutationOperators {
@@ -70,6 +82,8 @@ impl Display for MutationOperators {
                     "FunctionalBinaryReplacementOperator"
                 }
                 MutationOperators::FunctionalReplacementOperator => "FunctionalReplacementOperator",
+                MutationOperators::LiteralOffByOneOperator => "LiteralOffByOneOperator",
+                MutationOperators::LiteralScaleOperator => "LiteralScaleOperator",
             }
         )
     }
@@ -167,6 +181,14 @@ impl MutationOperators {
             | MutationOperators::FunctionalReplacementOperator => {
                 vec![KotlinTypes::SimpleIdentifier].into_iter().collect()
             }
+            MutationOperators::LiteralOffByOneOperator
+            | MutationOperators::LiteralScaleOperator => vec![
+                KotlinTypes::IntegerLiteral,
+                KotlinTypes::LongLiteral,
+                KotlinTypes::RealLiteral,
+            ]
+            .into_iter()
+            .collect(),
         }
     }
 
@@ -218,7 +240,9 @@ impl MutationOperators {
                 vec![KotlinTypes::JumpExpression]
             }
             MutationOperators::WhenRemoveBranchOperator
-            | MutationOperators::RemoveLabelOperator => vec![KotlinTypes::AnyParent],
+            | MutationOperators::RemoveLabelOperator
+            | MutationOperators::LiteralOffByOneOperator
+            | MutationOperators::LiteralScaleOperator => vec![KotlinTypes::AnyParent],
             MutationOperators::FunctionalBinaryReplacementOperator
             | MutationOperators::FunctionalReplacementOperator => {
                 vec![KotlinTypes::NavigationSuffix]
@@ -351,6 +375,10 @@ impl MutationOperators {
             MutationOperators::FunctionalReplacementOperator => {
                 self.mutate_functional(root_node, &mut mutations_made, file_name)
             }
+            MutationOperators::LiteralOffByOneOperator
+            | MutationOperators::LiteralScaleOperator => {
+                self.mutate_numeric_literal(root_node, root, &mut mutations_made, file_name)
+            }
             _ => {
                 // Create a mutant for all mutation operators
                 mutation_operators.iter().for_each(|operator| {
@@ -371,6 +399,55 @@ impl MutationOperators {
         }
 
         Ok(mutations_made)
+    }
+
+    /// Mutates the numeric literal `root_node` itself, wherever it occurs, with one mutation per
+    /// replacement value. An integer literal inside a long or unsigned literal is skipped, so that
+    /// a long literal is mutated once, as a whole.
+    fn mutate_numeric_literal(
+        &self,
+        root_node: &tree_sitter::Node,
+        root: &KotlinTypes,
+        mutations_made: &mut Vec<Mutation>,
+        file_name: &str,
+    ) {
+        if root_node
+            .parent()
+            .is_some_and(|parent| matches!(parent.kind(), "long_literal" | "unsigned_literal"))
+        {
+            return;
+        }
+        let kind = match root {
+            KotlinTypes::IntegerLiteral => NumericLiteralKind::Integer,
+            KotlinTypes::LongLiteral => NumericLiteralKind::Long,
+            KotlinTypes::RealLiteral => NumericLiteralKind::Real,
+            _ => return,
+        };
+        let file = fs::read(file_name).expect("Failed to read file");
+        let text = root_node
+            .utf8_text(file.as_slice())
+            .expect("Failed to read literal");
+        let settings = literal_mutation_settings();
+        let replacements = match self {
+            MutationOperators::LiteralOffByOneOperator => {
+                off_by_one_replacements(text, kind, settings.off_by_one_mode)
+            }
+            MutationOperators::LiteralScaleOperator => {
+                scale_replacements(text, kind, &settings.scale_percents)
+            }
+            _ => return,
+        };
+        for replacement in replacements {
+            mutations_made.push(Mutation::new(
+                root_node.start_byte(),
+                root_node.end_byte(),
+                replacement,
+                text.to_string(),
+                root_node.start_position().row + 1,
+                self.clone(),
+                file_name.to_string(),
+            ));
+        }
     }
 
     fn mutate_functional(
@@ -988,6 +1065,88 @@ mod tests {
         // Assert that the old operator is not the same as the new operator
         for mutation in mutations_made {
             assert_ne!(mutation.old_op, mutation.new_op);
+        }
+    }
+
+    fn numeric_literal_mutations(
+        operator: MutationOperators,
+        temp_file_name: &str,
+    ) -> Vec<Mutation> {
+        let temp_file = temp_dir().join(temp_file_name);
+        let mut file = fs::File::create(&temp_file).expect("Failed to create temp file");
+        file.write_all(KOTLIN_NUMERIC_LITERAL_TEST_CODE.as_bytes())
+            .expect("Failed to write to temp file");
+        let tree = get_ast(KOTLIN_NUMERIC_LITERAL_TEST_CODE);
+        let root = tree.root_node();
+        let mut mutations_made = Vec::new();
+        operator.mutate(
+            root,
+            &mut root.walk(),
+            None,
+            &mut mutations_made,
+            &temp_file.to_str().unwrap().to_string(),
+        );
+        mutations_made
+    }
+
+    #[test]
+    fn test_literal_off_by_one_operator() {
+        let mutations = numeric_literal_mutations(
+            MutationOperators::LiteralOffByOneOperator,
+            "literal_off_by_one_temp_file.kt",
+        );
+        // Two mutations for each of the ten decimal literals; the hexadecimal literal is skipped
+        assert_eq!(mutations.len(), 20);
+        let replacements: Vec<(&str, &str)> = mutations
+            .iter()
+            .map(|m| (m.old_op.as_str(), m.new_op.as_str()))
+            .collect();
+        for expected in [
+            ("27.77", "27.76"),
+            ("27.77", "27.78"),
+            ("3", "4"),
+            ("5L", "6L"),
+            ("1e9", "2e9"),
+            ("2.0", "1.9"),
+            ("0.0", "(-0.1)"),
+            ("0.5", "0.6"),
+            ("1", "0"),
+            ("0", "(-1)"),
+        ] {
+            assert!(replacements.contains(&expected), "missing {expected:?}");
+        }
+        for mutation in mutations {
+            assert_ne!(mutation.old_op, mutation.new_op);
+            assert_eq!(
+                mutation.mutation_type,
+                MutationOperators::LiteralOffByOneOperator
+            );
+        }
+    }
+
+    #[test]
+    fn test_literal_scale_operator() {
+        let mutations = numeric_literal_mutations(
+            MutationOperators::LiteralScaleOperator,
+            "literal_scale_temp_file.kt",
+        );
+        // Two mutations for each of the eight non-zero decimal literals
+        assert_eq!(mutations.len(), 16);
+        let replacements: Vec<(&str, &str)> = mutations
+            .iter()
+            .map(|m| (m.old_op.as_str(), m.new_op.as_str()))
+            .collect();
+        for expected in [
+            ("27.77", "24.993"),
+            ("27.77", "30.547"),
+            ("3", "2"),
+            ("3", "4"),
+            ("5L", "4L"),
+            ("1e9", "1100000000.0"),
+            ("2.0", "1.8"),
+            ("0.5", "0.55"),
+        ] {
+            assert!(replacements.contains(&expected), "missing {expected:?}");
         }
     }
 

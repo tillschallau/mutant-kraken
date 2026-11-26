@@ -6,7 +6,10 @@ use tracing_appender::non_blocking::WorkerGuard;
 use crate::{
     config::MutantKrakenConfig,
     error::{self, MutantKrakenError},
-    mutation_tool::MutationToolBuilder,
+    mutation_tool::{
+        numeric_literal::{set_literal_mutation_settings, LiteralMutationSettings},
+        MutationToolBuilder,
+    },
 };
 
 #[derive(Subcommand, Debug, Clone)]
@@ -94,6 +97,12 @@ pub fn run_cli() {
     match args.command {
         Commands::Mutate(mutate_config) => {
             let config = MutantKrakenConfig::load_config(mutate_config.path.clone());
+            // The operators read these settings while gathering mutations; this is the first and
+            // only time they are set in this process.
+            let _ = set_literal_mutation_settings(LiteralMutationSettings {
+                scale_percents: config.general.literal_scale_percents.clone(),
+                off_by_one_mode: config.general.literal_off_by_one_mode,
+            });
             _guard = setup_logging(&config.logging.log_level, mutate_config.path.clone());
             let mut tool = mutate_tool_builder
                 .set_mutate_config(mutate_config)

@@ -1,5 +1,6 @@
 mod builder;
 mod mutation;
+pub mod numeric_literal;
 mod operators;
 mod tool;
 
@@ -19,6 +20,24 @@ pub fn debug_print_ast(ast: &tree_sitter::Node, spaces: usize) {
 
 #[cfg(test)]
 pub mod test_util {
+    /// Numeric literals in the positions the numeric literal operators must reach: property
+    /// initialisers, a prefix expression, left and right operands, function arguments, `return`,
+    /// a long literal and a hexadecimal literal (not mutated).
+    pub const KOTLIN_NUMERIC_LITERAL_TEST_CODE: &str = r#"
+class Literals {
+    var speed = 27.77
+    var count = 3
+    val big = 5L
+    val tiny = -1e9
+    val hex = 0x1F
+    fun f(x: Double): Int {
+        val d = 2.0 * x
+        if (x > 0.0) return (0.5 * d).toInt()
+        return listOf(1, 2).size + 0
+    }
+}
+"#;
+
     pub const KOTLIN_TEST_CODE: &str = r#"
 fun main() {
     // Arithmetic expressions
