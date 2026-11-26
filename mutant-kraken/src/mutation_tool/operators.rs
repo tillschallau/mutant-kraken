@@ -332,7 +332,7 @@ impl MutationOperators {
                 let mutation = Mutation::new(
                     root_node.start_byte(),
                     root_node.end_byte(),
-                    KotlinTypes::RemoveOperator.to_string(),
+                    replacement_text(&KotlinTypes::RemoveOperator),
                     root.as_str(),
                     root_node.start_position().row + 1,
                     self.clone(),
@@ -348,7 +348,7 @@ impl MutationOperators {
                 let mutation = Mutation::new(
                     root_node.start_byte(),
                     end_byte,
-                    KotlinTypes::RemoveOperator.to_string(),
+                    replacement_text(&KotlinTypes::RemoveOperator),
                     root.as_str(),
                     root_node.start_position().row + 1,
                     self.clone(),
@@ -386,7 +386,7 @@ impl MutationOperators {
                         let mutation = Mutation::new(
                             root_node.start_byte(),
                             root_node.end_byte(),
-                            operator.to_string(),
+                            replacement_text(operator),
                             root.as_str(),
                             root_node.start_position().row + 1,
                             self.clone(),
@@ -607,7 +607,7 @@ impl MutationOperators {
         let mutation = Mutation::new(
             node.start_byte(),
             node.end_byte(),
-            KotlinTypes::RemoveOperator.to_string(),
+            replacement_text(&KotlinTypes::RemoveOperator),
             "When Branch".to_string(),
             node.start_position().row + 1,
             self.clone(),
@@ -820,6 +820,15 @@ impl MutationOperators {
     }
 }
 
+/// Returns the source text that replaces a mutated token: nothing for
+/// [`KotlinTypes::RemoveOperator`], the token itself otherwise.
+fn replacement_text(operator: &KotlinTypes) -> String {
+    match operator {
+        KotlinTypes::RemoveOperator => String::new(),
+        other => other.to_string(),
+    }
+}
+
 fn generate_random_literal<T>(original_literal: T, min: T, max: T) -> T
 where
     T: std::cmp::PartialOrd + std::cmp::PartialEq + Copy + SampleUniform,
@@ -971,7 +980,7 @@ mod tests {
         // Assert that the old operator is not the same as the new operator
         for mutation in mutations_made {
             assert_ne!(mutation.old_op, mutation.new_op);
-            assert_eq!(mutation.new_op, "RemoveOperator".to_string());
+            assert_eq!(mutation.new_op, "");
         }
     }
 
@@ -1011,7 +1020,7 @@ mod tests {
         // Assert that the old operator is not the same as the new operator
         for mutation in mutations_made {
             assert_ne!(mutation.old_op, mutation.new_op);
-            assert_eq!(mutation.new_op, "RemoveOperator".to_string());
+            assert_eq!(mutation.new_op, "");
         }
     }
 
